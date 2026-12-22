@@ -63,3 +63,4 @@ __pycache__/
 # VS Code local settings
 # ------------------------------------------
 .vscode/
+/cmsis_dsp/build_board/
