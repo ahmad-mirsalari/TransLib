@@ -1,104 +1,239 @@
-# Comparison with CMSIS-DSP and PULP-NN
+# TransLib and CMSIS-DSP Comparison on STM32N6
 
-Runs the TransLib kernels and the equivalent library functions on the same data.
-The TransLib sources in `cmsis_dsp/translib_ref/` are copies of the repository
-files, with the two changes listed below.
+This benchmark evaluates TransLib against CMSIS-DSP on the STM32N6
+(Arm Cortex-M55). Both implementations are evaluated using the same
+input data, numerical precisions, kernel parameters, problem sizes,
+and experimental configurations.
 
-##
-export PATH=/home/ahmad/./st/stm32cubeide_2.2.0_2/plugins/com.st.stm32cube.ide.mcu.externaltools.gnu-tools-for-stm32.14.3.rel1.linux64_1.0.100.202602081740/tools/bin/:$PATH
+The comparison provides additional insight into the performance of
+TransLib kernels relative to an established, architecture-optimized
+DSP library.
 
+The TransLib sources in `cmsis_dsp/translib_ref/` are copies of
+the repository files, with the modifications described below.
 
-## Coverage
+## Requirements
 
-| Kernel | CMSIS-DSP (FP32 and FP16, Cortex-M55) | PULP-NN 288d06b (INT8) |
-|---|---|---|
-| MATMUL | `arm_mat_mult` | `pulp_nn_linear_out_32`, `pulp_nn_pointwise_HoWo_parallel` |
-| FIR | `arm_fir` | - |
-| FFT | `arm_cfft` (512 points) | - |
-| SVM linear / RBF | `arm_svm_linear_predict` / `arm_svm_rbf_predict` | - |
-| CONV | composed: `arm_copy` + `arm_mat_mult` | `pulp_nn_conv_Ho_parallel` |
-| K-MEANS | composed: `arm_euclidean_distance`, `arm_add`, `arm_scale` | - |
-| DWT | composed: `arm_fir_decimate_f32`; `arm_dot_prod_f16` for FP16 | - |
+- STM32N6 development board (NUCLEO-N657X0-Q)
+- Arm GNU Toolchain (`arm-none-eabi-gcc`)
+- Python 3
+- STM32CubeIDE or STM32CubeCLT
+- STM32CubeProgrammer
+- STM32CubeN6 firmware package
+- Linux or macOS
 
-"Composed" means that CMSIS-DSP has no such kernel and the result depends on
-how its primitives were combined. Label these rows as composed if you report them.
+The reference experiments use STM32CubeN6 V1.4.0, which includes
+CMSIS-DSP v1.16.2.
 
-## CMSIS-DSP on the STM32N6 (NUCLEO-N657X0-Q)
+Ensure that the Arm GNU Toolchain is available in your `PATH`:
 
+```bash
+export PATH=/path/to/arm-toolchain/bin:$PATH
+```
 
-Needed: `arm-none-eabi-gcc`, Python 3, STM32CubeIDE or STM32CubeCLT, and the
-STM32Cube_FW_N6 package, which also provides CMSIS-DSP (1.16.2 in V1.4.0).
-Linux or macOS.
+Verify the installation:
 
-1. Set the board to development boot mode (BOOT1 in position 2-3), connect the
-   ST-LINK USB cable, and close any debug session or serial terminal.
-2. In `external_comparison/cmsis_dsp`:
+```bash
+arm-none-eabi-gcc --version
+```
 
-       make board                  # all kernels -> results/stm32n6.csv
-       make board KERNEL=MATMUL    # one kernel; other rows of the CSV are kept
+## Kernel Coverage
 
-`make board` builds one firmware per kernel, because all of them together do not
-fit in RAM. It loads each one into RAM through the ST-LINK, as the STM32CubeIDE
-debug button does; the flash is not written. `make help` lists everything.
-
-| If this happens | Use |
+| Kernel | CMSIS-DSP implementation |
 |---|---|
-| STM32CubeN6 not found | `make board CUBE=/path/to/STM32Cube_FW_N6_V1.4.0` |
-| Several serial ports | `make board PORT=/dev/ttyACM0` |
-| An ST tool is not found | set `STLINK_GDBSERVER`, `CUBEPROG_BIN` (folder) or `GDB` |
-| Another CMSIS-DSP version is wanted | `make board-clean`, then `BOARD_DSP=/path/to/CMSIS-DSP` |
+| MATMUL | `arm_mat_mult` |
+| FIR | `arm_fir` |
+| FFT | `arm_cfft` (512 points) |
+| SVM linear / RBF | `arm_svm_linear_predict` / `arm_svm_rbf_predict` |
+| CONV | Composed: `arm_copy` + `arm_mat_mult` |
+| K-MEANS | Composed: `arm_euclidean_distance`, `arm_add`, `arm_scale` |
+| DWT | Composed: `arm_fir_decimate_f32`; `arm_dot_prod_f16` for FP16 |
 
-Clock (600 MHz), caches, UART and compiler options are those of the existing
-TransLib projects. Check the setup first: the TransLib FP16 MVE rows should be
-close to the published STM32N6 speedups. One difference: inputs are rewritten
-before every run, so the cache state can differ slightly.
+The benchmarks cover FP32 and FP16 configurations, including MVE
+vectorization where supported.
 
-### Energy
+"Composed" indicates that the evaluated operation is implemented
+by combining CMSIS-DSP primitives rather than using a dedicated
+equivalent kernel. The resulting performance depends on how these
+primitives are combined.
 
-    make board-energy KERNEL=MATMUL VARIANT="CMSIS-DSP FP16" REPS=10000
+SVM, DWT, and FFT do not currently have MVE implementations in
+TransLib; therefore, only scalar TransLib implementations are
+compared for these kernels.
 
-Use the variant names printed in the CSV. PE11 (Arduino D7) gives two pulses with
-the same number of repetitions: input preparation plus kernel, then preparation
-only. Energy per run = (E1 - E2) / REPS. This differs from the existing projects,
-which use one pulse without preparation, so measure both libraries this way.
+## Running on STM32N6
 
-### Boot from flash (optional)
+1. Set the board to development boot mode (BOOT1 in position 2-3).
+2. Connect the ST-LINK USB cable.
+3. Close any active debug session or serial terminal.
+4. Navigate to the benchmark directory:
 
-`make board-flash KERNEL=MATMUL` signs the image and **overwrites the start of the
-external flash**. With STM32CubeProgrammer older than 2.21, add `SIGN_FLAGS=`.
+```bash
+cd external_comparison/cmsis_dsp
+```
 
-Options, passed as `EXTRA=...`: `-DTL_CONV_PER_PIXEL` selects the FP16 CONV version that is enabled in
-the `stm32n6-benchmarks` branch; `-DTL_FIR_ORIGINAL_ORDER` selects FIR without
-reversed coefficients. The defaults are the faster versions.
+Run all available kernels:
 
-### Functional check without the board
+```bash
+make board
+```
 
-    make run CMSIS_DSP=/path/to/CMSIS-DSP CMSIS_CORE=/path/to/CMSIS_6/CMSIS/Core
+Results are saved to:
 
-This needs `arm-none-eabi-gcc` and `qemu-system-arm`. QEMU reports **executed
-instructions, not cycles**; use it to check correctness only. Checked with CMSIS-DSP
+```text
+results/stm32n6.csv
+```
+
+To benchmark an individual kernel:
+
+```bash
+make board KERNEL=MATMUL
+```
+
+Existing results for other kernels in the CSV file are preserved.
+
+`make board` builds one firmware image per kernel because all
+kernels together do not fit in RAM. Each firmware image is loaded
+into RAM through ST-LINK, without writing to the external flash.
+
+To list all available options:
+
+```bash
+make help
+```
+
+### Configuration and Troubleshooting
+
+| Situation | Command or configuration |
+|---|---|
+| STM32CubeN6 package not found | `make board CUBE=/path/to/STM32Cube_FW_N6_V1.4.0` |
+| Multiple serial ports | `make board PORT=/dev/ttyACM0` |
+| An ST tool is not found | Set `STLINK_GDBSERVER`, `CUBEPROG_BIN` (directory), or `GDB` |
+| Use a different CMSIS-DSP version | Run `make board-clean`, then `make board BOARD_DSP=/path/to/CMSIS-DSP` |
+
+The clock frequency (600 MHz), cache configuration, UART settings,
+and compiler options follow those of the existing TransLib STM32N6
+projects.
+
+Inputs are rewritten before each benchmark run, so the cache state
+may differ slightly from that of the standalone TransLib projects.
+
+## Energy Measurements
+
+Example:
+
+```bash
+make board-energy KERNEL=MATMUL VARIANT="CMSIS-DSP FP16" REPS=10000
+```
+
+Use the implementation names reported in the CSV file to select
+the desired variant.
+
+PE11 (Arduino D7) generates two measurement pulses with the same
+number of repetitions:
+
+1. Input preparation followed by kernel execution.
+2. Input preparation only.
+
+Energy consumption per kernel execution is calculated as:
+
+```text
+Energy per execution = (E1 - E2) / REPS
+```
+
+This measurement methodology differs from the existing TransLib
+projects, which use a single pulse without input preparation.
+For a consistent comparison, both libraries should be measured
+using the same methodology.
+
+## Boot from External Flash (Optional)
+
+```bash
+make board-flash KERNEL=MATMUL
+```
+
+This command signs the firmware image and **overwrites the beginning
+of the external flash**.
+
+For STM32CubeProgrammer versions older than 2.21, use:
+
+```bash
+make board-flash KERNEL=MATMUL SIGN_FLAGS=
+```
+
+## TransLib Implementation Options
+
+Additional compilation options can be passed through `EXTRA`.
+
+| Option | Description |
+|---|---|
+| `-DTL_CONV_PER_PIXEL` | Selects the FP16 CONV implementation enabled in the original `stm32n6-benchmarks` branch. |
+| `-DTL_FIR_ORIGINAL_ORDER` | Selects the FIR implementation without reversed coefficients. |
+
+By default, the faster implementations are selected.
+
+Example:
+
+```bash
+make board KERNEL=CONV EXTRA="-DTL_CONV_PER_PIXEL"
+```
+
+## Functional Validation Without Hardware
+
+The implementations can also be evaluated using QEMU for functional
+validation:
+
+```bash
+make run CMSIS_DSP=/path/to/CMSIS-DSP \
+         CMSIS_CORE=/path/to/CMSIS_6/CMSIS/Core
+```
+
+This requires `arm-none-eabi-gcc` and `qemu-system-arm`.
+
+QEMU reports **executed instructions, not hardware execution cycles**.
+Therefore, it should be used for functional validation rather than
+hardware performance evaluation.
+
+Functional validation has been performed with CMSIS-DSP versions
 1.16.2 and 1.18.0.
 
-## PULP-NN on GVSoC
+## Changes to the Copied TransLib Sources
 
-    python3 gen_data.py        # only if mixed_precision/*/data.h changed
-    make clean all run cores=8 PULP_NN=/path/to/pulp-nn
+The following modifications have been applied to the copied
+TransLib sources:
 
-Use `make clean run_gvsoc cores=8 ...` with the stand-alone GVSoC. The generator
-quantizes the arrays in `mixed_precision/*/data.h` and prints MSE and RAE.
+- `fft/twiddle_factor.h` and `fft/bit_reverse.h`:
+  restored the commented lookup-table contents required for
+  correct FFT execution.
 
-* MATMUL is the meaningful comparison.
-* CONV has one input and one output channel. PULP-NN is designed for
-  multi-channel layers, so this case does not represent its performance.
+- `conv/conv.c`:
+  replaced one `#if 1` directive with
+  `#ifdef TL_CONV_PER_PIXEL` to enable configurable selection
+  between CONV implementations.
 
-## Changes to the copied TransLib files
+- `cmsis_dsp/board/st/`:
+  copied from the original `stm32n6-benchmarks` implementation,
+  with the minimum stack size in the linker script increased
+  from `0x800` to `0x2000`.
 
-* `fft/twiddle_factor.h`, `fft/bit_reverse.h`: the table contents are commented
-  out in the repository, so the FFT returns zeros. They are restored here.
-* `conv/conv.c`: one `#if 1` became `#ifdef TL_CONV_PER_PIXEL`.
-* `cmsis_dsp/board/st/` is copied from the `stm32n6-benchmarks` branch; only the
-  minimum stack size in the linker script changed (0x800 to 0x2000).
-* `svm/modelSVM_linear.h` was generated with `data_generator.py --input_size=180
-  --kernel=linear --dataset=cancer --float_type=FP32`.
+- `svm/modelSVM_linear.h`:
+  generated using the following command:
 
-SVM, DWT and FFT have no MVE version in TransLib, so only scalar code is compared.
+  ```bash
+  python3 data_generator.py \
+      --input_size=180 \
+      --kernel=linear \
+      --dataset=cancer \
+      --float_type=FP32
+  ```
+
+## Scope of the Comparison
+
+TransLib is intended to provide a configurable and extensible
+framework for exploring reduced-precision and transprecision
+computing, rather than replacing production-optimized libraries
+such as CMSIS-DSP.
+
+The comparison provides a reference for assessing implementation
+efficiency and exploring further architecture-specific and
+kernel-specific optimization opportunities.
