@@ -197,35 +197,47 @@ hardware performance evaluation.
 Functional validation has been performed with CMSIS-DSP versions
 1.16.2 and 1.18.0.
 
-## Changes to the Copied TransLib Sources
+## Generating New Benchmark Data
 
-The following modifications have been applied to the copied
-TransLib sources:
+The STM32N6 benchmarks include predefined datasets to support
+reproducibility of the reported results. Users can also generate
+new datasets with different input parameters and numerical
+precisions.
 
-- `fft/twiddle_factor.h` and `fft/bit_reverse.h`:
-  restored the commented lookup-table contents required for
-  correct FFT execution.
+STM32N6-specific data generators are provided for the following
+kernels:
 
-- `conv/conv.c`:
-  replaced one `#if 1` directive with
-  `#ifdef TL_CONV_PER_PIXEL` to enable configurable selection
-  between CONV implementations.
+- MATMUL
+- CONV
+- FIR
+- K-MEANS
 
-- `cmsis_dsp/board/st/`:
-  copied from the original `stm32n6-benchmarks` implementation,
-  with the minimum stack size in the linker script increased
-  from `0x800` to `0x2000`.
+To avoid duplicating the entire TransLib framework, this branch
+contains only the updated STM32N6-specific data generators.
+The required Python helper modules, input datasets, and numerical
+simulation utilities are available in the main TransLib repository.
 
-- `svm/modelSVM_linear.h`:
-  generated using the following command:
+To generate new benchmark data:
 
-  ```bash
-  python3 data_generator.py \
-      --input_size=180 \
-      --kernel=linear \
-      --dataset=cancer \
-      --float_type=FP32
-  ```
+1. Obtain the main TransLib repository.
+2. Replace the corresponding kernel's `data_generator.py` with
+   the STM32N6-specific version provided in this branch.
+3. Run the data generator from its corresponding kernel directory
+   with the desired input parameters and numerical precision.
+4. Copy the generated data files into the corresponding STM32N6
+   benchmark project.
+5. Rebuild and execute the benchmark.
+
+The available generator options can be displayed using:
+
+```bash
+python3 data_generator.py --help
+```
+
+This approach allows users to benefit from the existing TransLib
+data-generation and numerical-accuracy assessment infrastructure
+while maintaining STM32N6-specific benchmark implementations
+without duplicating the main framework.
 
 ## Scope of the Comparison
 
