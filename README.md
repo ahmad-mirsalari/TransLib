@@ -73,6 +73,11 @@ These are the developed tests:
 - [K-means algorithm test](./mixed_precision/kmeans)
 - [SVM classification test](./mixed_precision/SVM/)
 
+## Benchmark Configurations
+
+The workload dimensions used in the experimental evaluation, 
+including the Small and Large problem scales, are documented 
+in [Benchmark Configurations](./BENCHMARK_CONFIGURATIONS.md).
 
 ## Roadmap
 
