@@ -571,143 +571,223 @@ class PanTompkinsProcessor:
             mwi_array[sample_idx] = mwi_ecg[-1]
         return hr_array, ecg_signal, mwi_array, lp_debug    # Return the heart rate array and the ECG signal
 
+# Main: optional input parameters
 # ----------------------------
-# Main
-# ----------------------------
-def main():
-    
-    plot_flag = True # flag to plot the intermediate results
-    FS = 128 # Set the sampling frequency
-    
-    # First, run the FP32 version of the algorithm
-    print("Running FP32 version of the algorithm...")
-    quantize = False
-    fp32_processor = PanTompkinsProcessor(None, quantize, fs=FS)
-    hr_fp32, ecg_signal_fp32, mwi_fp32, lp_fp32 = fp32_processor.pan_tompkins(filename="bartolini.txt")
-    
-    # R_loc_fp32, mwi_ecg_fp32 = non_streaming_peaks(mwi_fp32, FS, quantize, ecg_signal_fp32, plot=plot_flag)
-    # checks(R_loc_fp32, mwi_ecg_fp32, FS, name="fp32", plot=plot_flag)
-    # print(f"R_loc_fp32: {R_loc_fp32}")
-    
+def main(
+    quantize=True,
+    filter_datatypes=None,
+    filter_mac_flags=None,
+    filter_vec_flags=None,
+    filter_mantissa_bits=None,
+    input_dt=None,
+    dc_mantissa_bits=None,
+    qrs_dtype=None,
+    qrs_mantissa_bits=None,
+    hr_dtype=None,
+    hr_mantissa_bits=None,
+    filename="bartolini.txt",
+    FS=128,
+    plot_flag=True,
+    name="quantized",
+    baseline=None,
+    write_reference=True,
+):
+    # Define the original manual configuration here ONLY if the caller
+    # did not supply it. Use "is None" so False and 0 are not overwritten.
+    if filter_datatypes is None:
+        filter_datatypes = {
+            "lowpass": ["FP8_CUSTOM", "FP8_CUSTOM", "FP8_CUSTOM"],
+            "highpass": ["FP8_CUSTOM", "FP8_CUSTOM", "FP8_CUSTOM"],
+            "derivative": ["FP8_CUSTOM", "FP8_CUSTOM", "FP8_CUSTOM"],
+            "squared": ["FP8_CUSTOM"],
+            "mwi": ["FP8_CUSTOM", "FP8_CUSTOM", "FP8_CUSTOM"],
+        }
 
-    checks(fp32_processor.R_loc_all[1:], mwi_fp32, FS, name="fp32", plot=plot_flag)
-    compute_accuracy(name="fp32")
-    # Run the quantized version of the algorithm
-    quantize = True
+    if filter_mac_flags is None:
+        filter_mac_flags = {
+            "lowpass": True,
+            "highpass": True,
+            "derivative": True,
+            "squared": True,
+            "mwi": True,
+        }
 
-    filter_datatypes = {
-        "lowpass": ["FP16ALT", "FP16ALT", "FP16ALT"],
-        "highpass": ["FP16ALT", "FP16ALT", "FP16ALT"],
-        "derivative": ["FP16ALT", "FP16ALT", "FP16ALT"],
-        "squared": ["FP16ALT"],
-        "mwi": ["FP16ALT", "FP16ALT", "FP16ALT"]
-    }
+    if filter_vec_flags is None:
+        filter_vec_flags = {
+            "lowpass": True,
+            "highpass": True,
+            "derivative": True,
+            "squared": True,
+            "mwi": True,
+        }
 
-    # Define mac_flag settings for each filter
-    filter_mac_flags = {
-        "lowpass": True,
-        "highpass": True,
-        "derivative": True,
-        "squared": True,
-        "mwi": True
-    }
+    if filter_mantissa_bits is None:
+        filter_mantissa_bits = {
+            "lowpass": [2, 2, 2],
+            "highpass": [2, 2, 2],
+            "derivative": [2, 2, 2],
+            "squared": [2, 2, 2],
+            "mwi": [2, 2, 2],
+        }
 
-    # Define vec_flag settings for each filter
-    filter_vec_flags = {
-        "lowpass": True,
-        "highpass": True,
-        "derivative": True,
-        "squared": True,
-        "mwi": True
-    }
+    if input_dt is None:
+        input_dt = DKind.FP8_CUSTOM
 
-    filter_mantissa_bits = {
-        "lowpass": [2, 2, 2], # input, filter, output
-        "highpass": [2, 2, 2],
-        "derivative": [2, 2, 2],
-        "squared": [2, 2, 2],
-        "mwi": [2, 2, 2]
-    }
+    if dc_mantissa_bits is None:
+        dc_mantissa_bits = 2
 
-    # Dictionary to store the configurations for each filter
+    if qrs_dtype is None:
+        qrs_dtype = DKind.FP8_CUSTOM
+
+    if qrs_mantissa_bits is None:
+        qrs_mantissa_bits = 2
+
+    if hr_dtype is None:
+        hr_dtype = DKind.FP8_CUSTOM
+
+    if hr_mantissa_bits is None:
+        hr_mantissa_bits = 2
+
+    filename = str(Path(filename).resolve())
+
+    # First, run the FP32 version, unless the runner already computed it.
+    if baseline is None:
+        print("Running FP32 version of the algorithm...")
+        fp32_processor = PanTompkinsProcessor(None, False, fs=FS)
+        hr_fp32, ecg_signal_fp32, mwi_fp32, lp_fp32 = (
+            fp32_processor.pan_tompkins(filename=filename)
+        )
+
+        f1_fp32, err_fp32 = checks(
+            fp32_processor.R_loc_all[1:], mwi_fp32, FS,
+            name="fp32", plot=plot_flag
+        )
+        rmsd_fp32, acc_fp32 = compute_accuracy(name="fp32")
+
+        baseline = {
+            "filename": filename,
+            "FS": FS,
+            "hr_fp32": hr_fp32,
+            "mwi_fp32": mwi_fp32,
+            "metrics": {
+                "f1_pct": float(f1_fp32) * 100,
+                "rr_rmsd_samples": float(rmsd_fp32),
+                "rr_agreement_score": float(acc_fp32),
+                "max_hr_error_bpm": 0.0,
+                "mean_hr_error_bpm": 0.0,
+            },
+        }
+    elif baseline["filename"] != filename or baseline["FS"] != FS:
+        raise ValueError("The FP32 baseline must use the same ECG file and FS.")
+
+    hr_fp32 = baseline["hr_fp32"]
+    mwi_fp32 = baseline["mwi_fp32"]
+
+    # The experiment runner can request only the FP32 configuration.
+    if not quantize:
+        return {"baseline": baseline, "metrics": baseline["metrics"]}
+
+    # Dictionary to store the configurations for each filter.
+    # This is the original datatype/cast selection logic.
     filter_configs = {}
 
-    # Assign values manually using dictionary lookups
     for filter_name in filter_datatypes:
         bits = filter_datatypes[filter_name]
-        
+
         datatypes = select_dtypes(bits, len(bits))
         cast_flag = check_cast(datatypes)
         cast_to = bits[-1] if cast_flag else None
-        
-        print(f"Filter: {filter_name}, Datatypes: {[dkind_name(dt) for dt in datatypes]}, Cast: {cast_flag}, Cast To: {cast_to}")
 
-        # Assign manually set mac_flag and vec_flag values
+        print(
+            f"Filter: {filter_name}, "
+            f"Datatypes: {[dkind_name(dt) for dt in datatypes]}, "
+            f"Cast: {cast_flag}, Cast To: {cast_to}"
+        )
+
         mac_flag = filter_mac_flags[filter_name]
         vec_flag = filter_vec_flags[filter_name]
         mantissa_bits = filter_mantissa_bits[filter_name]
 
-        # Store everything in a dictionary
         filter_configs[filter_name] = {
             "datatypes": datatypes,
             "cast_flag": cast_flag,
             "cast_to": cast_to,
             "mac_flag": mac_flag,
             "vec_flag": vec_flag,
-            "mantissa_bits": mantissa_bits
+            "mantissa_bits": mantissa_bits,
         }
-    # Print the filter configurations
+
     print()
     print("Running Quantized version of the algorithm...")
-    
-    input_dt = DKind.BF16  # Input data type (can be changed to test different types)
-    dc_mantissa_bits = 2  # Mantissa bits for DC cancellation (can be adjusted)
-
-    qrs_dtype = DKind.BF16  # Data type for QRS detection
-    qrs_mantissa_bits = 2  # Mantissa bits for QRS detection
-
-    hr_dtype = DKind.BF16  # Data type for heart rate
-    hr_mantissa_bits = 2  # Mantissa bits for heart rate
 
     q_processor = PanTompkinsProcessor(filter_configs, quantize, fs=FS)
-    hr_q, ecg_signal, mwi_q, lp_q = q_processor.pan_tompkins(filename="bartolini.txt", input_dt=input_dt, dc_mantissa_bits=dc_mantissa_bits, qrs_dtype=qrs_dtype, qrs_mantissa_bits=qrs_mantissa_bits, hr_dtype=hr_dtype, hr_mantissa_bits=hr_mantissa_bits)
+    hr_q, ecg_signal, mwi_q, lp_q = q_processor.pan_tompkins(
+        filename=filename,
+        input_dt=input_dt,
+        dc_mantissa_bits=dc_mantissa_bits,
+        qrs_dtype=qrs_dtype,
+        qrs_mantissa_bits=qrs_mantissa_bits,
+        hr_dtype=hr_dtype,
+        hr_mantissa_bits=hr_mantissa_bits,
+    )
 
-    # R_loc_q, mwi_ecg_q = non_streaming_peaks(mwi_q, FS, quantize, ecg_signal, plot=plot_flag)
-    # checks(R_loc_q, mwi_ecg_fp32, FS, name="quantized", plot=plot_flag)
-    
-    # I am using mwi_fp32 because I want to compare the results with the FP32 version
-    checks(q_processor.R_loc_all[1:], mwi_fp32, FS, name="quantized", plot=plot_flag)
-    compute_accuracy(name="quantized")
-    
+    # Reuse the repository's existing metric implementations and common MWI.
+    # Peak tolerance is defined in helper_func.py, not here.
+    f1, error_rate = checks(
+        q_processor.R_loc_all[1:], mwi_fp32, FS, name=name, plot=plot_flag
+    )
+    rmsd, accuracy = compute_accuracy(name=name)
 
-    with open("debug/comparison_hr.txt", "w", encoding="utf-8") as f:
+    if hr_fp32.shape != hr_q.shape:
+        raise ValueError("The FP32 and quantized HR sequence lengths differ.")
+
+    comparison_path = (
+        "debug/comparison_hr.txt" if name == "quantized"
+        else f"debug/comparison_hr_{name}.txt"
+    )
+    with open(comparison_path, "w", encoding="utf-8") as f:
         for i in range(len(hr_fp32)):
-            f.write(f"Sample {i}: HR_FP32 = {hr_fp32[i]:.2f} BPM, HR_Q = {hr_q[i]:.2f} BPM\n")
-    print("Heart rate comparison information saved in debug/comparison_hr.txt")
+            f.write(
+                f"Sample {i}: HR_FP32 = {hr_fp32[i]:.2f} BPM, "
+                f"HR_Q = {hr_q[i]:.2f} BPM\n"
+            )
+    print(f"Heart rate comparison information saved in {comparison_path}")
 
-
-    # Only compute max_diff where hr_q is not zero
+    # Original heart-rate error calculation over nonzero samples.
     valid_indices = np.where((hr_q != 0) & (hr_fp32 != 0))[0]
     if len(valid_indices) > 0:
-        max_diff = np.max(np.abs(hr_fp32[valid_indices] - hr_q[valid_indices]))
-        max_diff_index = valid_indices[np.argmax(np.abs(hr_fp32[valid_indices] - hr_q[valid_indices]))]
-        avg_error = np.mean(np.abs(hr_fp32[valid_indices] - hr_q[valid_indices]))
+        differences = np.abs(hr_fp32[valid_indices] - hr_q[valid_indices])
+        max_diff = float(np.max(differences))
+        max_diff_index = int(valid_indices[np.argmax(differences)])
+        avg_error = float(np.mean(differences))
     else:
-        max_diff = 0
+        # Preserve the original streaming.py behavior for no valid samples.
+        max_diff = 0.0
         max_diff_index = -1
-        avg_error = 0
-    # max_diff_index = np.argmax(np.abs(hr_fp32 - hr_q))
-    # avg_error = np.mean(np.abs(hr_fp32 - hr_q))
-    
-    print(f"Max difference between FP32 and Quantized: {max_diff:.2f} BPM at index {max_diff_index}")
+        avg_error = 0.0
+
+    print(f"Max difference between FP32 and Quantized: "
+          f"{max_diff:.2f} BPM at index {max_diff_index}")
     print(f"Average error between FP32 and Quantized: {avg_error:.2f} BPM")
 
-    hr_q = torch.tensor(hr_q, dtype=torch.float32)
-    if quantize:
+    if write_reference:
+        hr_q_tensor = torch.tensor(hr_q, dtype=torch.float32)
         with open("ref.h", "w", encoding="utf-8") as f:
-            write_matrix(hr_q, "reference", len(hr_q), f)
-            
+            write_matrix(hr_q_tensor, "reference", len(hr_q_tensor), f)
+
+    # Return the metrics so experiment_runner.py can collect them.
+    return {
+        "baseline": baseline,
+        "metrics": {
+            "f1_pct": float(f1) * 100,
+            "rr_rmsd_samples": float(rmsd),
+            "rr_agreement_score": float(accuracy),
+            "max_hr_error_bpm": max_diff,
+            "mean_hr_error_bpm": avg_error,
+            "valid_hr_samples": int(len(valid_indices)),
+        },
+    }
+
 
 if __name__ == "__main__":
     main()
-    # Run the main function

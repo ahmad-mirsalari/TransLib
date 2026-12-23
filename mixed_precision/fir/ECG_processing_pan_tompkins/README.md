@@ -43,17 +43,53 @@ Make sure you have Python ≥ 3.8. Then install required packages:
 ```bash
 pip install numpy torch matplotlib scipy
 ```
+
 ### 2. Run the Pipeline
+
+To evaluate a single precision configuration using the default
+parameters defined in `main()`:
 
 ```bash
 python streaming.py
 ```
 
 This will:
-- Load a `.txt` file
-- Run both FP32 and quantized versions
-- Compute and compare R-peak detection performance
-- Export C headers with input and HR output(As reference for C output)
+
+- Load the ECG recording.
+- Run the FP32 and configured reduced-precision implementations.
+- Evaluate R-peak detection and RR-interval agreement.
+- Compute maximum and average heart-rate deviations relative to FP32.
+- Export `data.h` and `ref.h` for embedded execution.
+
+### 3. Run All Experimental Configurations
+
+To automatically evaluate the six fixed-precision and transprecision
+configurations:
+
+```bash
+python experiment_runner.py
+```
+
+The configurations are:
+
+| Configuration | Preprocessing | Filtering | QRS detection | HR estimation |
+|---|---|---|---|---|
+| FP32 | FP32 | FP32 | FP32 | FP32 |
+| FP16-vec | FP16 | FP16 | FP16 | FP16 |
+| FP8-vec | FP8 | FP8 | FP8 | FP8 |
+| Transprecision 1 | FP16 | FP8 | FP16 | FP16 |
+| Transprecision 2 | FP8 | FP8 | FP8 | FP16 |
+| Transprecision 3 | FP8 | FP8 | FP16 | FP16 |
+
+All FP8 configurations use `FP8_CUSTOM` with two mantissa bits
+(E5M2).
+
+The FP32 pipeline is executed once and reused as the common reference
+for the remaining configurations. During automated evaluation, the FP32 run generates `data.h`,
+while reference-header generation is disabled to avoid
+overwriting `ref.h` for each configuration.
+
+The evaluation results are saved in `table_viii.csv`.
 
 #### Dataset
 
@@ -69,7 +105,7 @@ The [dataset](./dataset/) folder contains `.txt` files with real ECG signals. Th
     - The first data type represents the precision for the input.
     - The second data type represents the precision for the coefficients.
     - The third data type represents the precision for the output (summation).
-
+- The squaring stage (`squared`) requires only one datatype because it does not use filter coefficients.
 #### Mantissa Bits Configuration
 
 - `filter_mantissa_bits`: A dictionary to control the number of mantissa bits for **only quantized float8** datatype. 
@@ -82,20 +118,136 @@ The [dataset](./dataset/) folder contains `.txt` files with real ECG signals. Th
 
 These configurations allow fine-tuning of precision, mantissa bits, and performance for different stages of the Pan-Tompkins algorithm.
 
+### Parameterized Execution
 
+The `main()` function in `streaming.py` accepts optional parameters
+for configuring the numerical precision and execution strategy of
+each processing stage.
+
+Parameters that are not supplied automatically use the default
+configuration defined inside `main()`.
+
+The configurable parameters include:
+
+| Parameter | Description |
+|---|---|
+| `quantize` | Enable reduced-precision execution |
+| `filter_datatypes` | Input, coefficient, and output formats for each filter |
+| `filter_mantissa_bits` | FP8 mantissa width for each filter operand and output |
+| `filter_mac_flags` | Enable MAC emulation independently for each filter |
+| `filter_vec_flags` | Enable SIMD emulation independently for each filter |
+| `input_dt` | Preprocessing data type |
+| `dc_mantissa_bits` | FP8 mantissa width for preprocessing |
+| `qrs_dtype` | QRS detection data type |
+| `qrs_mantissa_bits` | FP8 mantissa width for QRS detection |
+| `hr_dtype` | Heart-rate estimation data type |
+| `hr_mantissa_bits` | FP8 mantissa width for heart-rate estimation |
+| `filename` | Input ECG recording |
+| `FS` | Sampling frequency |
+| `plot_flag` | Enable visualization |
+| `write_reference` | Enable generation of the C reference header |
+
+For example, the pipeline can be configured from another Python script:
+
+```python
+from streaming import main, DKind
+
+main(
+    input_dt=DKind.FP8_CUSTOM,
+    dc_mantissa_bits=2,
+    qrs_dtype=DKind.FP8_CUSTOM,
+    qrs_mantissa_bits=2,
+    hr_dtype=DKind.FP16,
+    plot_flag=False
+)
+```
+
+See `experiment_runner.py` for examples of complete configuration
+dictionaries and automated precision exploration.
 ---
 
-## 📊 Evaluation
+## Evaluation
 
-The `checks()` function compares quantized detected R-peaks against a ground-truth method using:
+### Reference Generation
 
-- True Positives (TP), False Positives (FP), False Negatives (FN)
-- F1₁ Score
-- Error Rate (%)
-- RR Interval deviation
-- RMSD and accuracy
+The default experiment uses the `bartolini.txt` ECG recording,
+sampled at 128 Hz, with the first 500 samples discarded.
 
-Results are saved in `debug/` and plotted in `figure/`.
+Reference R-peaks are extracted from the FP32 moving-window
+integration (MWI) output using `scipy.signal.find_peaks` with
+the following settings:
+
+| Parameter | Value |
+|---|---|
+| Sampling frequency | 128 Hz |
+| Initial samples discarded | 500 |
+| Minimum peak height | 20% of the maximum MWI amplitude |
+| Minimum peak distance | 64 samples (500 ms) |
+| Minimum prominence | 0.1 |
+| Peak-matching tolerance | 150 ms |
+
+The same reference signal is used for all fixed-precision and
+transprecision configurations.
+
+### R-Peak Detection Metrics
+
+The `checks()` function performs chronological one-to-one
+matching between reference and detected R-peaks within the
+150 ms tolerance window.
+
+Each reference peak and each detected peak can be matched at
+most once.
+
+The following metrics are reported:
+
+- True positives (TP)
+- False positives (FP)
+- False negatives (FN)
+- Sensitivity
+- Precision
+- F1 score
+
+The F1 score is calculated as:
+
+```text
+F1 (%) = 100 * 2TP / (2TP + FP + FN)
+```
+
+The complement of the F1 score is also reported as `100 * (1 - F1)`, where F1 is expressed as a fraction.
+
+### RR-Interval Agreement
+
+Following Mazzoni et al., RR intervals are computed as the
+difference between consecutive peak indices, expressed in samples.
+
+The reference and detected interval sequences are truncated to
+their common minimum length N and compared in sequential order.
+
+```text
+RMSD = sqrt(sum((RR_ref[i] - RR_det[i])^2) / N)
+
+RR agreement score = 100 - RMSD / (max(RR_ref) - min(RR_ref))
+```
+
+The normalization range is calculated from the truncated
+reference RR sequence.
+
+The original normalization proposed by Mazzoni et al. is
+preserved for methodological consistency. This agreement score
+should not be interpreted as the percentage of correctly
+detected R-peaks.
+
+### Heart-Rate Estimation Error
+
+The maximum and average absolute heart-rate deviations are
+calculated relative to the FP32 implementation, considering
+only sample indices where both heart-rate estimates are nonzero.
+
+Both errors are expressed in beats per minute (BPM).
+
+Detailed results are saved in `debug/`, optional plots are
+saved in `figure/`, and the automated experiment summary is
+saved in `table_viii.csv`.
 
 ---
 

@@ -339,99 +339,214 @@ def non_streaming_peaks(mwi_ecg, fs, quantize, ecg_signal, plot=True):
 
 
 def checks(R_loc, mwi_ecg, fs, name="fp32", plot=True):
-    # Compute RR intervals (in samples)
-    RR_intervals_samples = np.diff(R_loc)  
 
-    # Convert RR intervals to seconds for BPM calculation
-    RR_intervals_sec = RR_intervals_samples / fs  
+    R_loc = np.asarray(R_loc, dtype=int)
 
-    # Compute Heart Rate (BPM)
-    HR = 60 / RR_intervals_sec  
+    # Compute detected RR intervals
+    RR_intervals_samples = np.diff(R_loc)
+    RR_intervals_sec = RR_intervals_samples / fs
+    HR = 60 / RR_intervals_sec
 
-    # Save RR intervals in samples and seconds
-    np.savetxt(f"debug/RR_intervals_samples_{name}.txt", RR_intervals_samples, fmt="%d", header="RR Intervals (samples)")
-    np.savetxt(f"debug/RR_intervals_sec_{name}.txt", RR_intervals_sec, fmt="%.4f", header="RR Intervals (seconds)")
-    np.savetxt(f"debug/Heart_Rate_BPM_{name}.txt", HR, fmt="%.2f", header="Heart Rate (BPM)")
+    # Save detected intervals for Mazzoni's metric
+    np.savetxt(
+        f"debug/RR_intervals_samples_{name}.txt",
+        RR_intervals_samples,
+        fmt="%d",
+        header="RR Intervals (samples)"
+    )
 
-    # Convert MWI signal to numpy
-    mwi_ecg_np = mwi_ecg
+    np.savetxt(
+        f"debug/RR_intervals_sec_{name}.txt",
+        RR_intervals_sec,
+        fmt="%.4f",
+        header="RR Intervals (seconds)"
+    )
 
-    # Detect R-peaks using `find_peaks()` on the **processed** MWI signal
-    ground_truth_peaks, _ = find_peaks(mwi_ecg_np, height=0.2 * np.max(mwi_ecg_np), distance=fs//2, prominence=0.1)
+    np.savetxt(
+        f"debug/Heart_Rate_BPM_{name}.txt",
+        HR,
+        fmt="%.2f",
+        header="Heart Rate (BPM)"
+    )
 
-    # Compute Ground Truth RR intervals (in samples)
+    # Generate reference peaks from the FP32 MWI signal
+    mwi_ecg_np = np.asarray(mwi_ecg)
+
+    ground_truth_peaks, _ = find_peaks(
+        mwi_ecg_np,
+        height=0.2 * np.max(mwi_ecg_np),
+        distance=fs // 2,
+        prominence=0.1
+    )
+
+    # Save reference RR intervals for Mazzoni's metric
     ground_truth_intervals = np.diff(ground_truth_peaks)
 
-    # Save Ground Truth RR intervals to a file
-    np.savetxt("debug/Ground_Truth_Intervals.txt", ground_truth_intervals, fmt="%d", header="Ground Truth intervals")
+    np.savetxt(
+        "debug/Ground_Truth_Intervals.txt",
+        ground_truth_intervals,
+        fmt="%d",
+        header="Ground Truth intervals"
+    )
 
     # Convert peak indices to seconds
-    ground_truth_sec = ground_truth_peaks / fs
-    detected_sec = np.array(R_loc) / fs
+    ground_truth_sec = np.sort(ground_truth_peaks / fs)
+    detected_sec = np.sort(R_loc / fs)
 
-    # Set tolerance window (150 ms = 0.15 seconds)
-    tolerance = 0.2  
+    np.savetxt(
+        f"debug/detected_sec_{name}.txt",
+        detected_sec,
+        fmt="%.4f",
+        header="Detected R-Peaks (seconds)"
+    )
+
+    np.savetxt(
+        "debug/detected_sec_ground_truth.txt",
+        ground_truth_sec,
+        fmt="%.4f",
+        header="Ground Truth Peaks (seconds)"
+    )
+
+    # Matching tolerance in seconds (150 ms)
+    tolerance = 0.15
+
+    # ----------------------------------
+    # One-to-one chronological matching
+    # ----------------------------------
+
+    i = 0
+    j = 0
 
     TP = 0
     FP = 0
     FN = 0
 
-    # Convert lists to NumPy arrays for fast operations
-    ground_truth_sec = np.array(ground_truth_sec)
-    detected_sec = np.array(detected_sec)
+    matches = []
 
-    # Initialize matching arrays
-    matched_gt = np.zeros(len(ground_truth_sec), dtype=bool)  # Tracks matched ground truth peaks
-    matched_detected = np.zeros(len(detected_sec), dtype=bool)  # Tracks matched detected peaks
+    while i < len(ground_truth_sec) and j < len(detected_sec):
 
-    np.savetxt(f"debug/detected_sec_{name}.txt", detected_sec, fmt="%.4f", header="Detected R-Peaks (seconds)")
-    np.savetxt(f"debug/detected_sec_ground_truth.txt", ground_truth_sec, fmt="%.4f", header="Ground Truth Peaks (seconds)")
-    # Iterate over detected peaks and check if they match ground truth
-    for i, det in enumerate(detected_sec):
-        # Find the closest ground truth peak within the tolerance window
-        match_idx = np.where(np.abs(ground_truth_sec - det) <= tolerance)[0]
-        with open(f"debug/peak_matching_{name}.txt", "a") as f:
-            f.write(f"Detected Peak: {det:.2f} sec\n")
-            f.write(f"Matched Ground Truth Peaks: {ground_truth_sec[match_idx]} sec\n")
-        if len(match_idx) > 0 :  # If a match is found
+        difference = detected_sec[j] - ground_truth_sec[i]
+
+        if abs(difference) <= tolerance:
+            # One reference peak matched to one detected peak
             TP += 1
-            matched_detected[i] = True  # Mark detected peak as matched
-            matched_gt[match_idx[0]] = True  # Mark ground truth peak as matched (only first match)
-    
-    print(f"Peak matching information saved in debug/peak_matching_{name}.txt")
-    # Count False Negatives (ground truth peaks that were NOT matched)
-    FN = np.sum(~matched_gt)
 
-    # Count False Positives (detected peaks that were NOT matched)
-    FP = np.sum(~matched_detected)
+            matches.append(
+                (
+                    ground_truth_sec[i],
+                    detected_sec[j],
+                    difference
+                )
+            )
 
-    if TP == 0:
-        return 0.0, 100.0  # If no true positives, F1 is zero, and error rate is 100%.
+            i += 1
+            j += 1
 
-    # Compute F1₁ Score
-    F1_1 = TP / (TP + 0.5 * (FP + FN))
+        elif difference < -tolerance:
+            # Detected peak occurs too early
+            FP += 1
+            j += 1
 
-    # Compute ErrRate%
-    ErrRate = (1 - F1_1) * 100
+        else:
+            # Reference peak was missed
+            FN += 1
+            i += 1
 
-    print(f"F1₁ Score: {F1_1:.2f}")
-    print(f"Error Rate: {ErrRate:.2f}%")
-    print(f"True Positives: {TP}, False Positives: {FP}, False Negatives: {FN}")
+    # Count remaining unmatched peaks
+    FP += len(detected_sec) - j
+    FN += len(ground_truth_sec) - i
+
+    # ----------------------------------
+    # Compute conventional metrics
+    # ----------------------------------
+
+    sensitivity = (
+        TP / (TP + FN)
+        if (TP + FN) > 0 else 0.0
+    )
+
+    precision = (
+        TP / (TP + FP)
+        if (TP + FP) > 0 else 0.0
+    )
+
+    f1_score = (
+        2 * TP / (2 * TP + FP + FN)
+        if (2 * TP + FP + FN) > 0 else 0.0
+    )
+
+    error_rate = (1 - f1_score) * 100
+
+    # Print results
+    print(f"\n--- R-Peak Detection Metrics ({name}) ---")
+
+    print(f"Reference peaks: {len(ground_truth_sec)}")
+    print(f"Detected peaks:  {len(detected_sec)}")
+
+    print(f"True Positives:  {TP}")
+    print(f"False Positives: {FP}")
+    print(f"False Negatives: {FN}")
+
+    print(f"Sensitivity: {sensitivity * 100:.2f}%")
+    print(f"Precision:   {precision * 100:.2f}%")
+    print(f"F1 Score:    {f1_score * 100:.2f}%")
+    print(f"1-F1:        {error_rate:.2f}%")
+
+    # Save one-to-one matching information
+    with open(f"debug/peak_matching_{name}.txt", "w") as f:
+
+        f.write(
+            "Reference Peak (s), "
+            "Detected Peak (s), "
+            "Timing Difference (s)\n"
+        )
+
+        for ref_peak, det_peak, difference in matches:
+            f.write(
+                f"{ref_peak:.6f}, "
+                f"{det_peak:.6f}, "
+                f"{difference:.6f}\n"
+            )
+
+    # ----------------------------------
+    # Visualization
+    # ----------------------------------
 
     if plot:
-        # Visualization
+
         plt.figure(figsize=(10, 4))
-        plt.plot(np.arange(len(mwi_ecg_np)) / fs, mwi_ecg_np, label="ECG Signal")
-        plt.scatter(detected_sec, mwi_ecg_np[R_loc], color="blue", label="Your R Peaks")
-        plt.scatter(ground_truth_sec, mwi_ecg_np[ground_truth_peaks], color="red", marker="x", label="Ground Truth Peaks")
+
+        plt.plot(
+            np.arange(len(mwi_ecg_np)) / fs,
+            mwi_ecg_np,
+            label="MWI Signal"
+        )
+
+        plt.scatter(
+            R_loc / fs,
+            mwi_ecg_np[R_loc],
+            color="blue",
+            label="Detected R-Peaks"
+        )
+
+        plt.scatter(
+            ground_truth_sec,
+            mwi_ecg_np[ground_truth_peaks],
+            color="red",
+            marker="x",
+            label="Reference R-Peaks"
+        )
+
         plt.xlabel("Time (seconds)")
         plt.ylabel("Amplitude")
-        plt.title("Comparison of Your R-Peaks vs Ground Truth (find_peaks)")
+        plt.title("Comparison of Detected and Reference R-Peaks")
         plt.legend()
         plt.grid()
-        plt.savefig(f'figure/peaks_comparison_{name}.png')
+
+        plt.savefig(f"figure/peaks_comparison_{name}.png")
         plt.show()
 
+    return f1_score, error_rate
 
 
 def compute_accuracy(name="fp32"):
