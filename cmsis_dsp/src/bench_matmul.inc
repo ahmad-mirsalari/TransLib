@@ -51,3 +51,18 @@ const bench_case_t FN(cases_matmul)[2] = {
     {"MATMUL", TL_NAME, M * P, 0U, prepare, run_translib, out},
     {"MATMUL", CMSIS_NAME, M * P, 0U, prepare, run_cmsis, out},
 };
+
+
+#if !PREC16
+static BENCH_ALIGN real_t Bt_f32[N * P];
+static void prepare_f32_mve(void)
+{
+    prepare();
+    transpose_b_f32(B, Bt_f32); /* same timing boundary as FP16 */
+}
+static void run_f32_mve(void) { matmul_f32_mve(A, Bt_f32, C); }
+const bench_case_t case_matmul_f32_mve = {
+    "MATMUL", "TransLib FP32 MVE", M * P, 0U,
+    prepare_f32_mve, run_f32_mve, out,
+};
+#endif

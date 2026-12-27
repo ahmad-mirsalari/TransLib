@@ -85,3 +85,11 @@ const bench_case_t FN(cases_kmeans)[2] = {
     {"KMEANS", CMSIS_NAME " (composed)", N_CLUSTERS * N_COORDS, 0U, prepare,
      run_cmsis, out},
 };
+
+#if !PREC16
+static void run_f32_mve(void) { (void)kmeans_mve_f32(); }
+const bench_case_t case_kmeans_f32_mve = {
+    "KMEANS", "TransLib FP32 MVE", N_CLUSTERS * N_COORDS, 0U,
+    prepare, run_f32_mve, out,
+};
+#endif

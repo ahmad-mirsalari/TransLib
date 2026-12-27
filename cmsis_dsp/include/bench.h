@@ -58,6 +58,10 @@ extern const bench_case_t cases_svm_rbf_f32[2], cases_svm_rbf_f16[2];
 extern const bench_case_t cases_dwt_f32[2],     cases_dwt_f16[2];
 extern const bench_case_t cases_fft_f32[2],     cases_fft_f16[2];
 
+/* Additional FP32 MVE cases (reuse the FP32 scalar buffers). */
+extern const bench_case_t case_matmul_f32_mve, case_conv_f32_mve,
+                          case_fir_f32_mve, case_kmeans_f32_mve;
+
 /* Run every selected case and print one CSV line per case. */
 void cmsis_bench_run_all(void);
 

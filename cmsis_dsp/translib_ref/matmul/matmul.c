@@ -198,3 +198,45 @@ void matmul_f16_mve(
     }
 }
 #endif
+
+
+#if !defined(VEC) && fmt_A == FP32 && fmt_B == FP32 && fmt_OUT == FP32
+/* Four-lane counterpart of the FP16 MVE dot product. */
+__attribute__((noinline, noclone))
+static float dot_product_f32_mve(const float *restrict a,
+                                 const float *restrict b, uint32_t length)
+{
+    float32x4_t acc = vdupq_n_f32(0.0f);
+    uint32_t k = 0U;
+    for (; k + 4U <= length; k += 4U)
+        acc = vfmaq_f32(acc, vld1q_f32(a + k), vld1q_f32(b + k));
+
+    float lanes[4];
+    vst1q_f32(lanes, acc);
+    for (; k < length; ++k)
+        lanes[0] += a[k] * b[k];
+
+    float sum = lanes[0];
+    for (uint32_t j = 1U; j < 4U; ++j)
+        sum += lanes[j];
+    return sum;
+}
+
+__attribute__((noinline, noclone))
+void transpose_b_f32(const float *restrict b, float *restrict bt)
+{
+    for (uint32_t k = 0U; k < N; ++k)
+        for (uint32_t col = 0U; col < P; ++col)
+            bt[col * N + k] = b[k * P + col];
+}
+
+__attribute__((noinline, noclone))
+void matmul_f32_mve(const float *restrict a, const float *restrict bt,
+                    float *restrict c)
+{
+    for (uint32_t row = 0U; row < M; ++row)
+        for (uint32_t col = 0U; col < P; ++col)
+            c[row * P + col] = dot_product_f32_mve(a + row * N,
+                                                  bt + col * N, N);
+}
+#endif

@@ -517,3 +517,168 @@ int check_kmeans_result(void)
 
     return errors;
 }
+
+
+#if !defined(VEC) && fmt_INP == FP32 && fmt_OUT == FP32
+/* FP32 MVE only: leave the original scalar/FP16 kernel above intact. */
+static __attribute__((always_inline)) inline
+float euclid_dist_2_f32_mve(const float *restrict coord1,
+                           const float *restrict coord2)
+{
+    float32x4_t acc = vdupq_n_f32(0.0f);
+    int i = 0;
+    for (; i <= N_COORDS - 4; i += 4)
+    {
+        const float32x4_t d = vsubq_f32(vld1q_f32(coord1 + i),
+                                       vld1q_f32(coord2 + i));
+        acc = vfmaq_f32(acc, d, d);
+    }
+
+    /* Same reduction strategy as FP16 MVE, with four lanes. */
+    float lanes[4];
+    vst1q_f32(lanes, acc);
+    float ans = ((lanes[0] + lanes[1]) + lanes[2]) + lanes[3];
+    for (; i < N_COORDS; ++i)
+    {
+        const float d = coord1[i] - coord2[i];
+        ans += d * d;
+    }
+    return ans;
+}
+
+static __attribute__((always_inline)) inline
+int find_nearest_cluster_f32_mve(const float *restrict object)
+{
+    int index = 0;
+    float min_dist = euclid_dist_2_f32_mve(object, clusters[0]);
+    for (int i = 1; i < N_CLUSTERS; ++i)
+    {
+        const float dist = euclid_dist_2_f32_mve(object, clusters[i]);
+        if (dist < min_dist)
+        {
+            min_dist = dist;
+            index = i;
+        }
+    }
+    return index;
+}
+
+/* Separate copy of the clustering loop, with only the distance function
+ * changed. Initialization, centroid updates and stopping rule are unchanged.
+ * Call the existing initialize_inputs() and kmeans_init() before timing. */
+__attribute__((noinline, noclone))
+int kmeans_mve_f32(void)
+{
+    int i;
+    int j;
+    int index;
+
+
+    do
+    {
+        delta =
+            (S_OUT_TYPE)0.0f;
+
+
+        /*
+         * =========================================================
+         * Assignment step
+         * =========================================================
+         */
+        for (i = 0; i < N_OBJECTS; i++)
+        {
+            /*
+             * Find nearest cluster.
+             */
+            index =
+                find_nearest_cluster_f32_mve(
+                    objects_run[i]);
+
+
+            /*
+             * Membership changed.
+             */
+            if (membership[i] != index)
+            {
+                delta +=
+                    (S_OUT_TYPE)1.0f;
+            }
+
+
+            /*
+             * Update membership.
+             */
+            membership[i] =
+                index;
+
+
+            /*
+             * Count this object in the selected cluster.
+             */
+            newClusterSize[index]++;
+
+
+            /*
+             * Add this object's coordinates to the
+             * selected cluster accumulator.
+             */
+            for (j = 0; j < N_COORDS; j++)
+            {
+                newClusters[index][j] +=
+                    (OUT_TYPE)objects_run[i][j];
+            }
+        }
+
+
+        /*
+         * =========================================================
+         * Update cluster centers
+         * =========================================================
+         */
+        for (i = 0; i < N_CLUSTERS; i++)
+        {
+            for (j = 0; j < N_COORDS; j++)
+            {
+                /*
+                 * Calculate new centroid.
+                 */
+                if (newClusterSize[i] > 0)
+                {
+                    clusters[i][j] =
+                        newClusters[i][j] /
+                        (OUT_TYPE)newClusterSize[i];
+                }
+
+
+                /*
+                 * Reset accumulator.
+                 */
+                newClusters[i][j] =
+                    (OUT_TYPE)0.0f;
+            }
+
+
+            /*
+             * Reset cluster size.
+             */
+            newClusterSize[i] = 0;
+        }
+
+
+        /*
+         * Normalize number of changed memberships.
+         */
+        delta /=
+            (S_OUT_TYPE)N_OBJECTS;
+
+
+        loop++;
+
+    } while (
+        (delta > (S_OUT_TYPE)THRESHOLD) &&
+        (loop < MAX_ITERATIONS));
+
+
+    return loop;
+}
+#endif

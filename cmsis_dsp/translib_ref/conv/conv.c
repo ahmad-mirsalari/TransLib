@@ -922,3 +922,69 @@ void conv_scalar(
 
 #endif
 #endif
+
+
+#if !defined(VEC) && fmt_INP == FP32 && fmt_FIL == FP32 && fmt_OUT == FP32
+/* Match the FP16 algorithm selected by the same TL_CONV_PER_PIXEL flag. */
+__attribute__((noinline, noclone))
+void conv_mve_f32(const float *restrict input, float *restrict output,
+                  const float *restrict kernel)
+{
+#if FILT_WIN == 5 && defined(TL_CONV_PER_PIXEL)
+    /* As in FP16 per-pixel mode, vectorize the filter-row reduction.
+     * Each row has four full lanes and one remaining coefficient. */
+    const mve_pred16_t tail = vctp32q(1U);
+    for (uint32_t row = 0U; row < OUT_ROW; ++row)
+        for (uint32_t col = 0U; col < OUT_COL; ++col)
+        {
+            float32x4_t acc = vdupq_n_f32(0.0f);
+            for (uint32_t r = 0U; r < FILT_WIN; ++r)
+            {
+                const float *x = input + (row * STRIDE + r) * INP_COL
+                                       + col * STRIDE;
+                const float *h = kernel + r * FILT_WIN;
+                acc = vfmaq_f32(acc, vld1q_f32(x), vld1q_f32(h));
+                acc = vfmaq_m_f32(acc, vldrwq_z_f32(x + 4, tail),
+                                  vldrwq_z_f32(h + 4, tail), tail);
+            }
+            float lanes[4];
+            vst1q_f32(lanes, acc);
+            output[row * OUT_COL + col] =
+                ((lanes[0] + lanes[1]) + lanes[2]) + lanes[3];
+        }
+#else
+    /* Output-parallel FP16 mode processes eight pixels; FP32 processes four.
+     * Consecutive lanes represent adjacent output pixels when stride is 1. */
+    for (uint32_t row = 0U; row < OUT_ROW; ++row)
+    {
+        uint32_t col = 0U;
+#if STRIDE == 1
+        for (; col + 4U <= OUT_COL; col += 4U)
+        {
+            float32x4_t acc = vdupq_n_f32(0.0f);
+            #pragma GCC unroll 5
+            for (uint32_t r = 0U; r < FILT_WIN; ++r)
+            {
+                const float *x = input + (row + r) * INP_COL + col;
+                #pragma GCC unroll 5
+                for (uint32_t k = 0U; k < FILT_WIN; ++k)
+                    acc = vfmaq_n_f32(acc, vld1q_f32(x + k),
+                                      kernel[r * FILT_WIN + k]);
+            }
+            vst1q_f32(output + row * OUT_COL + col, acc);
+        }
+#endif
+        /* Tail (or arbitrary stride): use the same scalar computation. */
+        for (; col < OUT_COL; ++col)
+        {
+            float sum = 0.0f;
+            for (uint32_t r = 0U; r < FILT_WIN; ++r)
+                for (uint32_t k = 0U; k < FILT_WIN; ++k)
+                    sum += input[(row * STRIDE + r) * INP_COL
+                                 + col * STRIDE + k] * kernel[r * FILT_WIN + k];
+            output[row * OUT_COL + col] = sum;
+        }
+    }
+#endif
+}
+#endif

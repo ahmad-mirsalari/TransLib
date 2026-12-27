@@ -231,3 +231,43 @@ void convolve_scalar(
 }
 
 #endif
+
+
+#if !defined(VEC) && fmt_INP == FP32 && fmt_FIL == FP32 && fmt_OUT == FP32
+/* Same output-parallel FIR as FP16, but four outputs per vector. */
+__attribute__((noinline, noclone))
+void convolve_mve_f32(const float *restrict signal, const float *restrict filter,
+                      int filter_length, float *restrict output, int signal_length)
+{
+    const int out_count = signal_length - filter_length;
+    int i = 0;
+    for (; i + 3 < out_count; i += 4)
+    {
+        float32x4_t acc = vdupq_n_f32(0.0f);
+        #pragma GCC unroll 8
+        for (int j = 0; j < filter_length; ++j)
+        {
+#ifdef REVERSED
+            const float h = filter[j];
+#else
+            const float h = filter[filter_length - 1 - j];
+#endif
+            acc = vfmaq_n_f32(acc, vld1q_f32(signal + i + j), h);
+        }
+        vst1q_f32(output + i, acc);
+    }
+    for (; i < out_count; ++i)
+    {
+        float sum = 0.0f;
+        for (int j = 0; j < filter_length; ++j)
+        {
+#ifdef REVERSED
+            sum += signal[i + j] * filter[j];
+#else
+            sum += signal[i + j] * filter[filter_length - 1 - j];
+#endif
+        }
+        output[i] = sum;
+    }
+}
+#endif

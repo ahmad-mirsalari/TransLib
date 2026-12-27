@@ -73,3 +73,17 @@ const bench_case_t FN(cases_fir)[2] = {
     {"FIR", TL_NAME, N_OUT, 0U, prepare, run_translib, out},
     {"FIR", CMSIS_NAME, N_OUT, 0U, prepare_cmsis, run_cmsis, out},
 };
+
+#if !PREC16
+static void run_f32_mve(void)
+{
+#ifdef REVERSED
+    convolve_mve_f32(X, H_rev, ORDER, Y, LENGTH);
+#else
+    convolve_mve_f32(X, H, ORDER, Y, LENGTH);
+#endif
+}
+const bench_case_t case_fir_f32_mve = {
+    "FIR", "TransLib FP32 MVE", N_OUT, 0U, prepare, run_f32_mve, out,
+};
+#endif

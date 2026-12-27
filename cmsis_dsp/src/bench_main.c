@@ -9,21 +9,21 @@
 #define BENCH_RUNS 50U
 #endif
 
-/* Cases per kernel: TransLib FP32 (reference), TransLib FP16, CMSIS FP32/FP16 */
+/* Four original cases per kernel, plus TransLib FP32 MVE where supported. */
 static const bench_case_t *const case_list[] = {
 #define KERNEL(k) &cases_##k##_f32[0], &cases_##k##_f16[0], \
                   &cases_##k##_f32[1], &cases_##k##_f16[1]
 #if BENCH_MATMUL
-    KERNEL(matmul),
+    KERNEL(matmul), &case_matmul_f32_mve,
 #endif
 #if BENCH_CONV
-    KERNEL(conv),
+    KERNEL(conv), &case_conv_f32_mve,
 #endif
 #if BENCH_FIR
-    KERNEL(fir),
+    KERNEL(fir), &case_fir_f32_mve,
 #endif
 #if BENCH_KMEANS
-    KERNEL(kmeans),
+    KERNEL(kmeans), &case_kmeans_f32_mve,
 #endif
 #if BENCH_SVM_LINEAR
     KERNEL(svm_lin),
@@ -68,7 +68,8 @@ void cmsis_bench_run_all(void)
         }
         const uint32_t avg = (uint32_t)(total / BENCH_RUNS);
 
-        if ((c % 4U) == 0U) /* TransLib FP32 scalar = reference */
+        if (c == 0U || strcmp(bc->kernel, case_list[c - 1U]->kernel) != 0)
+        /* First case per kernel is the TransLib FP32 scalar reference. */
         {
             base = (float)avg;
             for (uint32_t i = 0U; i < bc->n_out; i++) reference[i] = bc->out(i);

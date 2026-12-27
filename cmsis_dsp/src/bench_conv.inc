@@ -65,3 +65,10 @@ const bench_case_t FN(cases_conv)[2] = {
     {"CONV", TL_NAME, OUT_DIM, 0U, prepare, run_translib, out},
     {"CONV", CMSIS_NAME " (composed)", OUT_DIM, 0U, prepare, run_cmsis, out},
 };
+
+#if !PREC16
+static void run_f32_mve(void) { conv_mve_f32(X, Y, K); }
+const bench_case_t case_conv_f32_mve = {
+    "CONV", "TransLib FP32 MVE", OUT_DIM, 0U, prepare, run_f32_mve, out,
+};
+#endif
